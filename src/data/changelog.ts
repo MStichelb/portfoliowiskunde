@@ -28,6 +28,14 @@ export interface ChangelogEntry {
 }
 
 export const changelog: ChangelogEntry[] = [{
+  id: "2026-11-30-onedrive-verbinding-bij-mapkeuze",
+  date: "2026-11-30",
+  category: "changed",
+  title: "Nieuwe OneDrive-map leest via je eigen verbinding",
+  description: "Kies je in de broninstellingen een andere OneDrive-map of drive, dan leest de leeromgeving die map voortaan via jouw eigen OneDrive-verbinding. Een verbinding van een collega of hoofdbeheerder blijft alleen gebruikt voor de map die al ingesteld was. Verbind daarom eerst je eigen OneDrive via Verbindingen voordat je een andere map kiest.",
+  audiences: ["teacher", "superadmin"],
+  notify: false,
+}, {
   id: "2026-10-10-bronmappen-verplaatsen-hernoemen",
   date: "2026-10-10",
   category: "improved",

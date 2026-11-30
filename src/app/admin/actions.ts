@@ -66,7 +66,7 @@ import { DEFAULT_LEARNING_SPACE_COLOR, DEFAULT_LEARNING_SPACE_DESCRIPTION, DEFAU
 import { compareLearningSpaceSources, switchLearningSpaceSource, type SourceSwitchPreview } from "@/lib/source-switch";
 import { synchronizeSource } from "@/lib/sync";
 import { SourceConfigurationError, userFacingSourceError } from "@/lib/source-errors";
-import { ensureStorageConnection } from "@/lib/storage-connections";
+import { ensureStorageConnection, getStorageConnection } from "@/lib/storage-connections";
 import { SubjectSelectionError } from "@/lib/subjects";
 
 const childModeSchema = z.enum(["hidden", "visible"]);
@@ -825,25 +825,31 @@ async function assignOwnedStorageConnections(
   userId: string,
   existing?: Awaited<ReturnType<typeof getLearningSpace>> | null,
 ): Promise<LearningSpaceInput> {
-  const withConnection = async (
-    source: LearningSpaceSourceInput,
-    current: NonNullable<typeof existing>["primarySource"] | undefined | null,
-  ): Promise<LearningSpaceSourceInput> => {
-    if (source.providerType !== "onedrive" || source.storageConnectionId) return source;
+  type CurrentSource = NonNullable<typeof existing>["primarySource"] | undefined | null;
+  // A stored connection carries its owner's OneDrive access. Another user's
+  // connection may only keep serving the exact drive/folder it already serves;
+  // choosing another location always uses the acting user's own connection.
+  const connectionFor = async (
+    location: { oneDriveDriveId?: string | null; oneDriveFolderId?: string | null },
+    current: CurrentSource,
+  ): Promise<string> => {
     if (current?.providerType === "onedrive" && current.storageConnectionId) {
-      return { ...source, storageConnectionId: current.storageConnectionId };
+      const sameLocation = current.oneDriveDriveId === (location.oneDriveDriveId ?? null)
+        && current.oneDriveFolderId === (location.oneDriveFolderId ?? null);
+      if (sameLocation) return current.storageConnectionId;
+      const currentConnection = await getStorageConnection(current.storageConnectionId);
+      if (currentConnection?.ownerUserId === userId) return current.storageConnectionId;
     }
-    const connection = await ensureStorageConnection(userId, "onedrive");
-    return { ...source, storageConnectionId: connection.id };
+    return (await ensureStorageConnection(userId, "onedrive")).id;
+  };
+  const withConnection = async (source: LearningSpaceSourceInput, current: CurrentSource): Promise<LearningSpaceSourceInput> => {
+    if (source.providerType !== "onedrive" || source.storageConnectionId) return source;
+    return { ...source, storageConnectionId: await connectionFor(source, current) };
   };
 
   if (!input.primarySource) {
     if (input.sourceType !== "onedrive" || input.storageConnectionId) return input;
-    const current = existing?.primarySource;
-    const storageConnectionId = current?.providerType === "onedrive" && current.storageConnectionId
-      ? current.storageConnectionId
-      : (await ensureStorageConnection(userId, "onedrive")).id;
-    return { ...input, storageConnectionId };
+    return { ...input, storageConnectionId: await connectionFor(input, existing?.primarySource) };
   }
 
   return {

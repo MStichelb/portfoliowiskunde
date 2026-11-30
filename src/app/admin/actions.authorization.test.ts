@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   updateTheme: vi.fn(),
   deleteTheme: vi.fn(),
   ensureStorageConnection: vi.fn(),
+  getStorageConnection: vi.fn(),
   requireLearningSpaceConfiguration: vi.fn(),
   requireLearningSpaceCreation: vi.fn(),
   requireLearningSpaceManagement: vi.fn(),
@@ -36,7 +37,7 @@ vi.mock("@/lib/repositories", () => ({
   updateTheme: mocks.updateTheme,
   deleteTheme: mocks.deleteTheme,
 }));
-vi.mock("@/lib/storage-connections", () => ({ ensureStorageConnection: mocks.ensureStorageConnection }));
+vi.mock("@/lib/storage-connections", () => ({ ensureStorageConnection: mocks.ensureStorageConnection, getStorageConnection: mocks.getStorageConnection }));
 
 import { createLearningSpaceAction, createThemeAction, deleteThemeAction, moveThemeAction, saveLearningSpaceAction, saveThemeAction } from "./actions";
 
@@ -139,6 +140,81 @@ describe("createLearningSpaceAction authorization and ownership", () => {
   });
 });
 
+describe("saveLearningSpaceAction OneDrive connection ownership", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getAdminLearningSpaceBySlug.mockResolvedValue(null);
+    mocks.requireLearningSpaceConfiguration.mockResolvedValue(undefined);
+    mocks.ensureStorageConnection.mockImplementation(async (userId) => ({ id: `connection-${userId}` }));
+    mocks.getStorageConnection.mockImplementation(async (id: string) => ({ id, ownerUserId: id.replace(/^connection-/, ""), provider: "onedrive" }));
+    mocks.redirect.mockImplementation((url: string) => { throw new Error(`REDIRECT:${url}`); });
+  });
+
+  it("does not let another user's connection follow a newly chosen OneDrive folder", async () => {
+    mocks.requireAdminUser.mockResolvedValue(user("teacher", "owner-1"));
+    mocks.getLearningSpace.mockResolvedValue(spaceWithOneDrive("connection-superadmin-1"));
+
+    await expect(saveLearningSpaceAction({ error: null }, oneDriveForm("drive-a", "root"))).rejects.toThrow("REDIRECT:/admin/owner-space/instellingen?saved=1");
+
+    expect(mocks.ensureStorageConnection).toHaveBeenCalledWith("owner-1", "onedrive");
+    expect(mocks.updateLearningSpace).toHaveBeenCalledWith("space-5", expect.objectContaining({ oneDriveFolderId: "root", storageConnectionId: "connection-owner-1" }));
+  });
+
+  it("does not reuse another user's connection for a different drive", async () => {
+    mocks.requireAdminUser.mockResolvedValue(user("teacher", "owner-1"));
+    mocks.getLearningSpace.mockResolvedValue(spaceWithOneDrive("connection-superadmin-1"));
+
+    await expect(saveLearningSpaceAction({ error: null }, oneDriveForm("drive-b", "folder-a"))).rejects.toThrow("REDIRECT:");
+
+    expect(mocks.updateLearningSpace).toHaveBeenCalledWith("space-5", expect.objectContaining({ storageConnectionId: "connection-owner-1" }));
+  });
+
+  it("keeps another user's connection when the configured drive and folder are unchanged", async () => {
+    mocks.requireAdminUser.mockResolvedValue(user("superadmin", "superadmin-1"));
+    mocks.getLearningSpace.mockResolvedValue(spaceWithOneDrive("connection-teacher-1"));
+
+    await expect(saveLearningSpaceAction({ error: null }, oneDriveForm("drive-a", "folder-a"))).rejects.toThrow("REDIRECT:");
+
+    expect(mocks.ensureStorageConnection).not.toHaveBeenCalled();
+    expect(mocks.updateLearningSpace).toHaveBeenCalledWith("space-5", expect.objectContaining({ storageConnectionId: "connection-teacher-1" }));
+  });
+
+  it("keeps the actor's own connection when that actor chooses another folder", async () => {
+    mocks.requireAdminUser.mockResolvedValue(user("teacher", "owner-1"));
+    mocks.getLearningSpace.mockResolvedValue(spaceWithOneDrive("connection-owner-1-secondary"));
+    mocks.getStorageConnection.mockResolvedValue({ id: "connection-owner-1-secondary", ownerUserId: "owner-1", provider: "onedrive" });
+
+    await expect(saveLearningSpaceAction({ error: null }, oneDriveForm("drive-a", "folder-b"))).rejects.toThrow("REDIRECT:");
+
+    expect(mocks.ensureStorageConnection).not.toHaveBeenCalled();
+    expect(mocks.updateLearningSpace).toHaveBeenCalledWith("space-5", expect.objectContaining({ storageConnectionId: "connection-owner-1-secondary" }));
+  });
+
+  it("applies the same rule to primary and mirror role sources", async () => {
+    mocks.requireAdminUser.mockResolvedValue(user("teacher", "owner-1"));
+    mocks.getLearningSpace.mockResolvedValue({
+      ...spaceWithOneDrive("connection-superadmin-1"),
+      mirrorSource: { ...oneDriveSource("connection-superadmin-1"), role: "mirror", oneDriveFolderId: "mirror-folder" },
+    });
+    const form = validForm("owner-space");
+    form.set("id", "space-5");
+    form.set("primaryProviderType", "onedrive");
+    form.set("primaryOneDriveDriveId", "drive-a");
+    form.set("primaryOneDriveFolderId", "folder-a");
+    form.set("mirrorEnabled", "true");
+    form.set("mirrorProviderType", "onedrive");
+    form.set("mirrorOneDriveDriveId", "drive-a");
+    form.set("mirrorOneDriveFolderId", "other-folder");
+
+    await expect(saveLearningSpaceAction({ error: null }, form)).rejects.toThrow("REDIRECT:");
+
+    expect(mocks.updateLearningSpace).toHaveBeenCalledWith("space-5", expect.objectContaining({
+      primarySource: expect.objectContaining({ oneDriveFolderId: "folder-a", storageConnectionId: "connection-superadmin-1" }),
+      mirrorSource: expect.objectContaining({ oneDriveFolderId: "other-folder", storageConnectionId: "connection-owner-1" }),
+    }));
+  });
+});
+
 describe("moveThemeAction authorization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -226,6 +302,24 @@ function validForm(slug: string, sourceType = "local"): FormData {
   form.set("sortOrder", "10");
   form.set("subjectId", "subject-wiskunde");
   form.set("sourceType", sourceType);
+  return form;
+}
+
+function oneDriveSource(storageConnectionId: string) {
+  return { id: "space-5:primary", learningSpaceId: "space-5", role: "primary", isActive: true, providerType: "onedrive", storageConnectionId,
+    localSourcePath: null, oneDriveDriveId: "drive-a", oneDriveFolderId: "folder-a", oneDriveFolderPath: null,
+    googleDriveFolderId: null, googleDriveFolderLabel: null };
+}
+
+function spaceWithOneDrive(storageConnectionId: string) {
+  return { id: "space-5", slug: "owner-space", isActive: true, primarySource: oneDriveSource(storageConnectionId), mirrorSource: null };
+}
+
+function oneDriveForm(driveId: string, folderId: string): FormData {
+  const form = validForm("owner-space", "onedrive");
+  form.set("id", "space-5");
+  form.set("oneDriveDriveId", driveId);
+  form.set("oneDriveFolderId", folderId);
   return form;
 }
 
