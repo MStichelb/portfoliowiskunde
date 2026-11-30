@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LearningSpace } from "@/lib/repositories";
 import { DEFAULT_EXERCISE_LEVEL_PRESENTATION } from "@/lib/exercise-level-presentation";
@@ -20,6 +20,8 @@ const space: LearningSpace = {
 const subjects = [{ id: "subject-wiskunde", name: "Wiskunde", sortOrder: 10, isActive: true, usageCount: 0, createdAt: "2026-09-26T00:00:00.000Z", updatedAt: "2026-09-26T00:00:00.000Z" }];
 
 describe("LearningSpaceSettingsForm", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it("separates appearance, naming and levels without changing the shared save form", () => {
     const markup = renderToStaticMarkup(<LearningSpaceSettingsForm space={space} subjects={subjects} canPermanentlyDelete={false} action={() => ({ error: null })} />);
     const appearance = markup.slice(markup.indexOf('id="settings-panel-appearance"'), markup.indexOf('id="settings-panel-labels"'));
@@ -247,6 +249,23 @@ describe("LearningSpaceSettingsForm", () => {
 
     expect(markup).toContain('href="/admin/verbindingen">Verbindingen</a>');
     expect(markup).not.toContain("Mijn verbindingen");
+    expect(markup).toContain("Gekozen map: Portfolio › 6WIS");
+    expect(markup).toContain("Andere map kiezen");
+    expect(markup).toContain('name="primaryOneDriveDriveId" value="drive-6"');
+    expect(markup).toContain('name="primaryOneDriveFolderId" value="folder-6"');
+    expect(markup).toContain('name="primaryOneDriveFolderPath" value="Portfolio/6WIS"');
+  });
+
+  it("offers local test sources only outside production, unless a source already uses them", () => {
+    const oneDriveSpace = { ...space, sourceType: "onedrive" as const, localSourcePath: null, oneDriveDriveId: "drive-6", oneDriveFolderId: "folder-6" };
+    vi.stubEnv("NODE_ENV", "production");
+    const production = renderToStaticMarkup(<LearningSpaceSettingsForm space={oneDriveSpace} subjects={subjects} canPermanentlyDelete={false} action={() => ({ error: null })} />);
+    expect(production).not.toContain("Lokale bestanden (test)");
+    const legacyLocal = renderToStaticMarkup(<LearningSpaceSettingsForm space={space} subjects={subjects} canPermanentlyDelete={false} action={() => ({ error: null })} />);
+    expect(legacyLocal).toContain('<option value="local" selected="">Lokale bestanden (test)</option>');
+    vi.unstubAllEnvs();
+    const development = renderToStaticMarkup(<LearningSpaceSettingsForm space={oneDriveSpace} subjects={subjects} canPermanentlyDelete={false} action={() => ({ error: null })} />);
+    expect(development).toContain('<option value="local">Lokale bestanden (test)</option>');
   });
 
   it("shows the persisted editor access delegation setting", () => {

@@ -71,7 +71,9 @@ describe("LearningSpaceCreateForm", () => {
     expect(markup).not.toContain('name="profileIntent"');
     expect(markup).not.toContain('class="source-profile-summary"');
     for (const provider of ["OneDrive", "Google Drive", "Lokale bestanden"]) expect(markup).toContain(`<fieldset hidden="" disabled=""><legend class="sr-only">${provider}</legend>`);
-    expect(markup).toContain('<summary>Technische gegevens</summary>');
+    expect(markup).not.toContain('Technische gegevens');
+    expect(markup).toContain('Map kiezen in OneDrive');
+    expect(markup).toContain('<input type="hidden" name="oneDriveFolderId" value=""/>');
     expect(markup).not.toContain('value="onedrive" selected=""');
   });
 

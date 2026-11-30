@@ -14,6 +14,8 @@ import { LearningSpaceSettingsPanel } from "./learning-space-settings-navigation
 import { LearningSpaceLifecycleActions } from "./learning-space-lifecycle-actions";
 import { EditorPermissionsToggle } from "./editor-permissions-toggle";
 import { ExerciseLevelPresentationSettings } from "./exercise-level-presentation-settings";
+import { OneDriveFolderPicker } from "./onedrive-folder-picker";
+import { localSourcesAvailable } from "@/lib/local-source-availability";
 
 export function LearningSpaceSettingsForm({
   space,
@@ -161,7 +163,7 @@ export function LearningSpaceSettingsForm({
           <fieldset className={`source-role-card${primary.isActive ? " active-source-card" : ""}`}>
             <legend>Primaire bron</legend>
             <SourceStatus source={primary} />
-            <label>Brontype<select name="primaryProviderType" value={primaryProvider} onChange={(event) => setPrimaryProvider(parseSourceType(event.target.value))}><ProviderOptions /></select></label>
+            <label>Brontype<select name="primaryProviderType" value={primaryProvider} onChange={(event) => setPrimaryProvider(parseSourceType(event.target.value))}><ProviderOptions includeLocal={localSourcesAvailable() || primary.providerType === "local"} /></select></label>
             <SourceFields prefix="primary" provider={primaryProvider} source={primary} />
           </fieldset>
 
@@ -171,7 +173,7 @@ export function LearningSpaceSettingsForm({
             {space.mirrorSource?.isActive ? <input type="hidden" name="mirrorEnabled" value="true" /> : null}
             {mirrorEnabled ? <>
               <SourceStatus source={space.mirrorSource} />
-              <label>Brontype<select name="mirrorProviderType" value={mirrorProvider} onChange={(event) => setMirrorProvider(parseSourceType(event.target.value))}><ProviderOptions /></select></label>
+              <label>Brontype<select name="mirrorProviderType" value={mirrorProvider} onChange={(event) => setMirrorProvider(parseSourceType(event.target.value))}><ProviderOptions includeLocal={localSourcesAvailable() || space.mirrorSource?.providerType === "local"} /></select></label>
               <SourceFields prefix="mirror" provider={mirrorProvider} source={space.mirrorSource} />
             </> : <p className="source-connection-status">Nog geen mirror geconfigureerd.</p>}
           </fieldset>
@@ -190,10 +192,11 @@ export function LearningSpaceSettingsForm({
 function SourceFields({ prefix, provider, source }: { prefix: "primary" | "mirror"; provider: StorageSourceType; source: LearningSpaceSource | null }) {
   if (provider === "local") return <label className="source-path">Lokale bronmap<input name={`${prefix}LocalSourcePath`} defaultValue={source?.localSourcePath ?? ""} placeholder="C:\\..." /></label>;
   if (provider === "onedrive") return <div className="settings-grid one-drive-fields">
-    <label>OneDrive drive-ID<input name={`${prefix}OneDriveDriveId`} defaultValue={source?.oneDriveDriveId ?? ""} required /></label>
-    <label>OneDrive map-ID<input name={`${prefix}OneDriveFolderId`} defaultValue={source?.oneDriveFolderId ?? ""} required /></label>
-    <label className="field-full">OneDrive mapnaam of pad<input name={`${prefix}OneDriveFolderPath`} defaultValue={source?.oneDriveFolderPath ?? ""} /></label>
-    <p className="source-context-help">Een nieuwe OneDrive-bron gebruikt jouw persoonlijke verbinding. Controleer die eerst bij <Link href="/admin/verbindingen">Verbindingen</Link>.</p>
+    <OneDriveFolderPicker
+      fieldNames={{ driveId: `${prefix}OneDriveDriveId`, folderId: `${prefix}OneDriveFolderId`, folderPath: `${prefix}OneDriveFolderPath` }}
+      initial={{ driveId: source?.oneDriveDriveId ?? "", folderId: source?.oneDriveFolderId ?? "", folderPath: source?.oneDriveFolderPath ?? "" }}
+    />
+    <p className="source-context-help">Kies een map uit je eigen OneDrive. Een nieuw gekozen map wordt gelezen via jouw OneDrive-verbinding, die je beheert bij <Link href="/admin/verbindingen">Verbindingen</Link>.</p>
   </div>;
   return <div className="settings-grid google-drive-fields">
     <label>Google Drive folder-ID<input name={`${prefix}GoogleDriveFolderId`} defaultValue={source?.googleDriveFolderId ?? ""} required pattern="[A-Za-z0-9_-]+" /></label>
@@ -208,8 +211,9 @@ function SourceStatus({ source }: { source: LearningSpaceSource | null }) {
   return <div className="source-status-line"><span className={source.isActive ? "active-source-badge" : "source-role-badge"}>{source.isActive ? "Actieve bron" : "Stand-by"}</span><span>{providerLabel(source.providerType)} · {status}</span></div>;
 }
 
-function ProviderOptions() {
-  return <><option value="onedrive">OneDrive</option><option value="google_drive">Google Drive</option><option value="local">Lokale bestanden (test)</option></>;
+function ProviderOptions({ includeLocal }: { includeLocal: boolean }) {
+  // An existing local source stays visible so its current value is never silently replaced.
+  return <><option value="onedrive">OneDrive</option><option value="google_drive">Google Drive</option>{includeLocal ? <option value="local">Lokale bestanden (test)</option> : null}</>;
 }
 
 function legacyPrimarySource(space: LearningSpace): LearningSpaceSource {

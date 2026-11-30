@@ -20,6 +20,7 @@ vi.mock("react", async (importOriginal) => {
 import { LearningSpaceCreateForm } from "./learning-space-create-form";
 import { BUILT_IN_DEFAULT_SOURCE_PROFILE_CONFIG as config } from "@/lib/source-profile-config";
 import { LearningSpaceCreationProfileEditor } from "./learning-space-creation-profile-editor";
+import { OneDriveFolderPicker } from "./onedrive-folder-picker";
 import { terminologyScenario } from "@/lib/learning-space-creation-wizard";
 
 const NativeFormData = globalThis.FormData;
@@ -151,9 +152,10 @@ describe("wizard navigation handlers", () => {
     profileStep(); change("profileMode", "later"); click("Volgende");
     const choice = nodes(render()).find((node) => node.type === "select" && node.props.value === "" && !node.props.name)!;
     (choice.props.onChange as (event: unknown) => void)({ target: { value: "onedrive" } });
-    const selected = nodes(render()).find((node) => node.type === "fieldset" && nodes(node.props.children).some((child) => child.props.name === "oneDriveDriveId"));
+    const selected = nodes(render()).find((node) => node.type === "fieldset" && nodes(node.props.children).some((child) => child.type === OneDriveFolderPicker));
     expect(selected?.props.disabled).toBe(false);
-    expect(nodes(render()).find((node) => node.type === "details")?.props.open).toBe(false);
+    const picker = nodes(render()).find((node) => node.type === OneDriveFolderPicker);
+    expect(picker?.props.fieldNames).toEqual({ driveId: "oneDriveDriveId", folderId: "oneDriveFolderId", folderPath: "oneDriveFolderPath" });
     click("Vorige"); click("Volgende");
     expect(nodes(render()).find((node) => node.type === "select" && !node.props.name)?.props.value).toBe("portfolio");
     expect(nodes(render()).some((node) => node.type === "select" && node.props.value === "onedrive")).toBe(true);

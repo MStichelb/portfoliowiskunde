@@ -28,6 +28,14 @@ export interface ChangelogEntry {
 }
 
 export const changelog: ChangelogEntry[] = [{
+  id: "2026-11-30-onedrive-map-kiezen",
+  date: "2026-11-30",
+  category: "new",
+  title: "OneDrive-map kiezen zonder ID's op te zoeken",
+  description: "In de broninstellingen en bij een nieuwe leeromgeving kies je de OneDrive-bronmap nu met de knop Map kiezen in OneDrive. Je bladert door de mappen van je eigen OneDrive en kiest de juiste map; de drive-ID en map-ID worden automatisch ingevuld.",
+  audiences: ["teacher", "superadmin"],
+  notify: true,
+}, {
   id: "2026-11-30-onedrive-verbinding-bij-mapkeuze",
   date: "2026-11-30",
   category: "changed",

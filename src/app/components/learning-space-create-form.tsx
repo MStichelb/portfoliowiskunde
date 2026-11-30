@@ -14,6 +14,8 @@ import { LearningSpaceCreationSuccess } from "./learning-space-creation-success"
 import { SourceProfileTerminologyProvider } from "./source-profile-presentation";
 import { LearningSpaceCreationProfileEditor } from "./learning-space-creation-profile-editor";
 import { ExerciseLevelPresentationSettings } from "./exercise-level-presentation-settings";
+import { OneDriveFolderPicker } from "./onedrive-folder-picker";
+import { localSourcesAvailable } from "@/lib/local-source-availability";
 
 interface LearningSpaceCreateFormProps {
   action: CreationAction;
@@ -43,7 +45,6 @@ export function LearningSpaceCreateForm({ action, subjects, options = EMPTY_CREA
   const [summaryConfigs, setSummaryConfigs] = useState<Record<string, SourceProfileConfig>>({});
   const [editorOpen, setEditorOpen] = useState(false);
   const [sourceChoice, setSourceChoice] = useState("");
-  const [technicalOpen, setTechnicalOpen] = useState(false);
   const profileId = profileSelections[profileMode] ?? "";
   const profileKey = `${profileMode}:${profileId}`;
   const profileIntent = profileIntents[profileKey] ?? "use";
@@ -52,7 +53,6 @@ export function LearningSpaceCreateForm({ action, subjects, options = EMPTY_CREA
   const revealError = (candidate: number, message: string) => {
     setStep(candidate); setValidationError(message);
     if (candidate === 3 && editable) setEditorOpen(true);
-    if (candidate === 4 && sourceChoice === "onedrive") setTechnicalOpen(true);
   };
   const [result, submit, pending] = useActionState<CreationResult | null, FormData>(async (_previous, formData) => {
     for (let candidate = 1; candidate <= 4; candidate++) {
@@ -174,16 +174,15 @@ export function LearningSpaceCreateForm({ action, subjects, options = EMPTY_CREA
     </fieldset>
     <fieldset data-step="4" hidden={step !== 4} disabled={pending}>
       <legend className="sr-only">Bron instellen</legend>
-      <label>Wat wil je doen?<select value={sourceChoice} required onChange={(event) => setSourceChoice(event.target.value)}><option value="" disabled>Maak een keuze...</option><option value="onedrive">OneDrive</option><option value="google_drive">Google Drive</option><option value="local">Lokaal</option><option value="later">Later instellen</option></select></label>
+      <label>Wat wil je doen?<select value={sourceChoice} required onChange={(event) => setSourceChoice(event.target.value)}><option value="" disabled>Maak een keuze...</option><option value="onedrive">OneDrive</option><option value="google_drive">Google Drive</option>{localSourcesAvailable() ? <option value="local">Lokaal</option> : null}<option value="later">Later instellen</option></select></label>
       <input type="hidden" name="sourceSetup" value={sourceChoice === "later" ? "later" : sourceChoice ? "now" : ""} />
       <input type="hidden" name="sourceType" value={sourceChoice === "later" ? "local" : sourceChoice} />
       <fieldset hidden={sourceChoice !== "onedrive"} disabled={sourceChoice !== "onedrive"}>
         <legend className="sr-only">OneDrive</legend>
-        <p>Deze bron gebruikt jouw persoonlijke verbinding. Controleer deze via <Link href="/admin/verbindingen" target="_blank">Verbindingen</Link>.</p>
-        <details className="creation-technical-details" open={technicalOpen} onToggle={(event) => setTechnicalOpen(event.currentTarget.open)}><summary>Technische gegevens</summary>
-          <p>Voorlopig vul je de gegevens van je map in. Een ingebouwde mapselectie maakt dit later eenvoudiger.</p>
-          <div className="settings-grid"><label>OneDrive drive-ID<input name="oneDriveDriveId" required /></label><label>OneDrive map-ID<input name="oneDriveFolderId" required /></label><label className="field-full">OneDrive mapnaam of pad<input name="oneDriveFolderPath" /></label></div>
-        </details>
+        <p>Kies de bronmap in jouw eigen OneDrive. Deze bron gebruikt jouw persoonlijke verbinding. Controleer deze via <Link href="/admin/verbindingen" target="_blank">Verbindingen</Link>.</p>
+        <OneDriveFolderPicker
+          fieldNames={{ driveId: "oneDriveDriveId", folderId: "oneDriveFolderId", folderPath: "oneDriveFolderPath" }}
+        />
       </fieldset>
       <fieldset hidden={sourceChoice !== "google_drive"} disabled={sourceChoice !== "google_drive"}>
         <legend className="sr-only">Google Drive</legend>

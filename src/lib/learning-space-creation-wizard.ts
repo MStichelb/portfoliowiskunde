@@ -75,7 +75,7 @@ export function validateCreationStep(step: number, form: FormData): string | nul
   if (step === 4 && value("sourceSetup") !== "later") {
     const provider = value("sourceType");
     if (!["onedrive", "google_drive", "local"].includes(provider)) return "Kies een bron.";
-    if (provider === "onedrive" && (!value("oneDriveDriveId") || !value("oneDriveFolderId"))) return "Vul de OneDrive drive-ID en map-ID in.";
+    if (provider === "onedrive" && (!value("oneDriveDriveId") || !value("oneDriveFolderId"))) return "Kies een OneDrive-map of vul de drive-ID en map-ID in.";
     if (provider === "google_drive" && !/^[A-Za-z0-9_-]+$/.test(value("googleDriveFolderId"))) return "Vul een geldige Google Drive folder-ID in.";
     if (provider === "local" && !value("localSourcePath")) return "Vul het pad naar de lokale bronmap in.";
   }
