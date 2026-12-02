@@ -25,7 +25,9 @@ export interface DatabaseClient {
 
 let clientPromise: Promise<DatabaseClient> | undefined;
 let localClient: ReturnType<typeof createClient> | undefined;
-const POSTGRES_MIGRATION_LOCK_ID = "741824936501";
+// Changed from 741824936501: that key may still be held by a session-level lock leaked through the connection pooler.
+const POSTGRES_MIGRATION_LOCK_ID = "741824936502";
+const POSTGRES_MIGRATION_LOCK_TIMEOUT = "30s";
 
 export function getDatabase(): Promise<DatabaseClient> {
   if (!clientPromise) {
@@ -118,21 +120,20 @@ function createPostgresClient(connectionString: string): DatabaseClient {
   return {
     ...database,
     async withMigrationLock(work) {
-      const reserved = await client.reserve();
-      const reservedDatabase = createPostgresQueryClient(
-        reserved,
-        (transactionWork) => runReservedPostgresTransaction(reserved, transactionWork),
-      );
-      try {
-        await reservedDatabase.execute(`SELECT pg_advisory_lock(${POSTGRES_MIGRATION_LOCK_ID})`);
-        try {
-          await work(reservedDatabase);
-        } finally {
-          await reservedDatabase.execute(`SELECT pg_advisory_unlock(${POSTGRES_MIGRATION_LOCK_ID})`);
-        }
-      } finally {
-        reserved.release();
-      }
+      // Neon's pooled endpoint (PgBouncer in transaction mode) may route every statement outside a transaction to a
+      // different backend, so a session-level advisory lock can leak and block all later cold starts. A
+      // transaction-scoped lock is pinned to the one transaction that also runs the migrations and is always released
+      // on COMMIT/ROLLBACK, also when the function is killed mid-way.
+      await client.begin(async (transaction) => {
+        await transaction.unsafe(`SET LOCAL lock_timeout = '${POSTGRES_MIGRATION_LOCK_TIMEOUT}'`, []);
+        await transaction.unsafe(`SELECT pg_advisory_xact_lock(${POSTGRES_MIGRATION_LOCK_ID})`, []);
+        const lockedDatabase = createPostgresQueryClient(
+          transaction,
+          <T>(transactionWork: (savepoint: PostgresQueryExecutor) => Promise<T>) =>
+            transaction.savepoint((savepoint) => transactionWork(savepoint)) as Promise<T>,
+        );
+        await work(lockedDatabase);
+      });
     },
   };
 }
@@ -168,25 +169,6 @@ function createPostgresQueryClient(client: PostgresQueryExecutor, runTransaction
   };
 }
 
-async function runReservedPostgresTransaction<T>(
-  client: PostgresQueryExecutor,
-  work: (transaction: PostgresQueryExecutor) => Promise<T>,
-): Promise<T> {
-  await client.unsafe("BEGIN", []);
-  try {
-    const result = await work(client);
-    await client.unsafe("COMMIT", []);
-    return result;
-  } catch (error) {
-    try {
-      await client.unsafe("ROLLBACK", []);
-    } catch {
-      // Preserve the statement or commit error that caused the transaction to fail.
-    }
-    throw error;
-  }
-}
-
 function normaliseStatement(statement: string | InStatement): InStatement {
   return typeof statement === "string" ? { sql: statement, args: [] } : statement;
 }
@@ -207,10 +189,22 @@ async function localDatabaseUrl(): Promise<string> {
 async function runMigrations(database: DatabaseClient, isPostgres: boolean): Promise<void> {
   if (isPostgres) {
     if (!database.withMigrationLock) throw new Error("De PostgreSQL-adapter ondersteunt geen migration lock.");
+    if (await allMigrationsApplied(database)) return;
     await database.withMigrationLock((lockedDatabase) => applyMigrations(lockedDatabase, "postgres"));
     return;
   }
   await applyMigrations(database, "sqlite");
+}
+
+async function allMigrationsApplied(database: DatabaseClient): Promise<boolean> {
+  try {
+    const applied = await database.execute("SELECT version FROM schema_migrations");
+    const knownVersions = new Set(applied.rows.map((row) => String(row.version)));
+    return migrations.every((migration) => knownVersions.has(migration.version));
+  } catch {
+    // Fresh database or transient failure: take the locked path, which creates the table and reports real errors.
+    return false;
+  }
 }
 
 async function applyMigrations(database: DatabaseClient, dialect: "sqlite" | "postgres"): Promise<void> {
