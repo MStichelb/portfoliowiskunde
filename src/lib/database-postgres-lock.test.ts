@@ -4,22 +4,29 @@ const postgresMocks = vi.hoisted(() => ({
   begin: vi.fn(),
   poolTransactionEvents: [] as string[],
   poolUnsafe: vi.fn(),
-  release: vi.fn(),
-  reserve: vi.fn(),
-  reservedUnsafe: vi.fn(),
   transactionUnsafe: vi.fn(),
 }));
 
 vi.mock("postgres", () => ({
   default: vi.fn(() => ({
     begin: postgresMocks.begin,
-    reserve: postgresMocks.reserve,
     unsafe: postgresMocks.poolUnsafe,
   })),
 }));
 
 import { getDatabase, resetDatabaseForTests } from "./database";
 import { migrations } from "./database-migrations";
+
+const LOCK_SQL = "SELECT pg_try_advisory_xact_lock(741824936502) AS acquired";
+const CREATE_SQL = "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)";
+const RECHECK_SQL = "SELECT version FROM schema_migrations WHERE version = $1";
+const INSERT_SQL = "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)";
+const pendingMigration = migrations.at(-1)!;
+const pendingStatements = pendingMigration.postgresStatements ?? pendingMigration.statements;
+
+function transactionSql(): string[] {
+  return postgresMocks.transactionUnsafe.mock.calls.map(([sql]) => sql);
+}
 
 function appliedVersions(applied: typeof migrations) {
   return applied.map((migration) => ({ version: migration.version }));
@@ -28,10 +35,7 @@ function appliedVersions(applied: typeof migrations) {
 describe("PostgreSQL migration locking", () => {
   beforeEach(() => {
     postgresMocks.poolUnsafe.mockReset();
-    postgresMocks.reservedUnsafe.mockReset();
-    postgresMocks.release.mockReset();
     postgresMocks.begin.mockReset();
-    postgresMocks.reserve.mockReset();
     postgresMocks.transactionUnsafe.mockReset();
     postgresMocks.poolTransactionEvents.length = 0;
     postgresMocks.begin.mockImplementation(async (work: (transaction: { unsafe: typeof postgresMocks.transactionUnsafe }) => unknown) => {
@@ -47,15 +51,7 @@ describe("PostgreSQL migration locking", () => {
     });
     postgresMocks.poolUnsafe.mockImplementation(async (sql: string) =>
       sql === "SELECT version FROM schema_migrations" ? appliedVersions(migrations) : []);
-    postgresMocks.reservedUnsafe.mockImplementation(async (sql: string) => {
-      if (sql.includes("pg_try_advisory_lock")) return [{ acquired: true }];
-      if (sql === "SELECT version FROM schema_migrations") return appliedVersions(migrations);
-      return [];
-    });
-    postgresMocks.reserve.mockResolvedValue({
-      release: postgresMocks.release,
-      unsafe: postgresMocks.reservedUnsafe,
-    });
+    postgresMocks.transactionUnsafe.mockImplementation(async (sql: string) => sql === LOCK_SQL ? [{ acquired: true }] : []);
     vi.stubEnv("DATABASE_URL", "postgresql://example.invalid/portfolio");
     vi.stubEnv("NODE_ENV", "test");
     resetDatabaseForTests();
@@ -66,124 +62,96 @@ describe("PostgreSQL migration locking", () => {
     vi.unstubAllEnvs();
   });
 
-  it("starts without taking the migration lock when every migration is applied", async () => {
+  it("starts without a transaction or lock when every migration is applied", async () => {
     await getDatabase();
 
     expect(postgresMocks.poolUnsafe.mock.calls.map(([sql]) => sql)).toEqual(["SELECT version FROM schema_migrations"]);
-    expect(postgresMocks.reserve).not.toHaveBeenCalled();
+    expect(postgresMocks.begin).not.toHaveBeenCalled();
   });
 
-  it("fails instead of locking when the migration state cannot be read", async () => {
+  it("fails instead of migrating when the migration state cannot be read", async () => {
     postgresMocks.poolUnsafe.mockRejectedValue(new Error("database unavailable"));
 
     await expect(getDatabase()).rejects.toThrow("database unavailable");
-    expect(postgresMocks.reserve).not.toHaveBeenCalled();
+    expect(postgresMocks.begin).not.toHaveBeenCalled();
   });
 
-  it("gives up on an occupied migration lock and recovers on the next request", async () => {
+  it("locks, applies and registers a pending migration in one transaction", async () => {
+    postgresMocks.poolUnsafe.mockResolvedValueOnce(appliedVersions(migrations.slice(0, -1)));
+
+    await getDatabase();
+
+    expect(postgresMocks.poolTransactionEvents).toEqual(["BEGIN", "COMMIT"]);
+    expect(transactionSql()).toEqual([LOCK_SQL, CREATE_SQL, RECHECK_SQL, ...pendingStatements, INSERT_SQL]);
+  });
+
+  it("applies every migration in its own transaction on an empty database", async () => {
+    postgresMocks.poolUnsafe.mockRejectedValueOnce(Object.assign(new Error("missing table"), { code: "42P01" }));
+
+    await getDatabase();
+
+    expect(postgresMocks.begin).toHaveBeenCalledTimes(migrations.length);
+    expect(transactionSql().filter((sql) => sql === INSERT_SQL)).toHaveLength(migrations.length);
+  });
+
+  it("skips a migration that another instance applied before the lock was acquired", async () => {
+    postgresMocks.poolUnsafe.mockResolvedValueOnce(appliedVersions(migrations.slice(0, -1)));
+    postgresMocks.transactionUnsafe.mockImplementation(async (sql: string) => {
+      if (sql === LOCK_SQL) return [{ acquired: true }];
+      return sql === RECHECK_SQL ? [{ version: pendingMigration.version }] : [];
+    });
+
+    await getDatabase();
+
+    expect(transactionSql()).toEqual([LOCK_SQL, CREATE_SQL, RECHECK_SQL]);
+  });
+
+  it("waits outside a transaction until another instance finishes migrating", async () => {
     vi.useFakeTimers();
     try {
       postgresMocks.poolUnsafe.mockResolvedValueOnce(appliedVersions(migrations.slice(0, -1)));
-      postgresMocks.reservedUnsafe.mockResolvedValue([{ acquired: false }]);
-      const failure = expect(getDatabase()).rejects.toThrow("migratieslot bleef bezet");
-      await vi.advanceTimersByTimeAsync(21_000);
-      await failure;
+      postgresMocks.transactionUnsafe.mockResolvedValue([{ acquired: false }]);
+      const opening = getDatabase();
+      await vi.advanceTimersByTimeAsync(300);
+      await expect(opening).resolves.toBeDefined();
 
-      expect(postgresMocks.reservedUnsafe.mock.calls.every(([sql]) => sql.includes("pg_try_advisory_lock"))).toBe(true);
-      expect(postgresMocks.release).toHaveBeenCalledOnce();
-      await expect(getDatabase()).resolves.toBeDefined();
-      expect(postgresMocks.reserve).toHaveBeenCalledOnce();
+      expect(transactionSql()).toEqual([LOCK_SQL]);
+      expect(postgresMocks.poolTransactionEvents).toEqual(["BEGIN", "COMMIT"]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("runs the lock, migration checks and unlock on one reserved session", async () => {
-    postgresMocks.poolUnsafe.mockRejectedValueOnce(Object.assign(new Error("missing table"), { code: "42P01" }));
-    await getDatabase();
+  it("gives up on an occupied migration lock and recovers on the next request", async () => {
+    vi.useFakeTimers();
+    try {
+      postgresMocks.poolUnsafe.mockResolvedValue(appliedVersions(migrations.slice(0, -1)));
+      postgresMocks.transactionUnsafe.mockResolvedValue([{ acquired: false }]);
+      const failure = expect(getDatabase()).rejects.toThrow("migratieslot bleef bezet");
+      await vi.advanceTimersByTimeAsync(21_000);
+      await failure;
 
-    expect(postgresMocks.reserve).toHaveBeenCalledOnce();
-    expect(postgresMocks.poolUnsafe).toHaveBeenCalledOnce();
-    expect(postgresMocks.reservedUnsafe.mock.calls.map(([sql]) => sql)).toEqual([
-      "SELECT pg_try_advisory_lock(741824936501) AS acquired",
-      "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
-      "SELECT version FROM schema_migrations",
-      "SELECT pg_advisory_unlock(741824936501)",
-    ]);
-    expect(postgresMocks.release).toHaveBeenCalledOnce();
+      expect(transactionSql().every((sql) => sql === LOCK_SQL)).toBe(true);
+      postgresMocks.poolUnsafe.mockResolvedValue(appliedVersions(migrations));
+      await expect(getDatabase()).resolves.toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("runs a pending migration transaction on the locked reserved session", async () => {
-    postgresMocks.poolUnsafe.mockResolvedValueOnce(appliedVersions(migrations.slice(0, -1)));
-    const pendingMigration = migrations.at(-1)!;
-    postgresMocks.reservedUnsafe.mockImplementation(async (sql: string) => {
-      if (sql.includes("pg_try_advisory_lock")) return [{ acquired: true }];
-      if (sql === "SELECT version FROM schema_migrations") {
-        return migrations.slice(0, -1).map((migration) => ({ version: migration.version }));
-      }
-      return [];
-    });
-
-    await getDatabase();
-
-    expect(postgresMocks.begin).not.toHaveBeenCalled();
-    expect(postgresMocks.poolUnsafe).toHaveBeenCalledOnce();
-    expect(postgresMocks.reservedUnsafe.mock.calls.map(([sql]) => sql)).toEqual([
-      "SELECT pg_try_advisory_lock(741824936501) AS acquired",
-      "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
-      "SELECT version FROM schema_migrations",
-      "BEGIN",
-      ...(pendingMigration.postgresStatements ?? pendingMigration.statements),
-      "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
-      "COMMIT",
-      "SELECT pg_advisory_unlock(741824936501)",
-    ]);
-    expect(postgresMocks.release).toHaveBeenCalledOnce();
-  });
-
-  it("rolls back a failed migration before unlocking and releasing the reserved session", async () => {
-    postgresMocks.poolUnsafe.mockResolvedValueOnce(appliedVersions(migrations.slice(0, -1)));
-    const pendingMigration = migrations.at(-1)!;
-    const statements = pendingMigration.postgresStatements ?? pendingMigration.statements;
+  it("rolls back a failed migration without registering it", async () => {
     const failure = new Error("migration statement failed");
-    postgresMocks.reservedUnsafe.mockImplementation(async (sql: string) => {
-      if (sql.includes("pg_try_advisory_lock")) return [{ acquired: true }];
-      if (sql === "SELECT version FROM schema_migrations") {
-        return migrations.slice(0, -1).map((migration) => ({ version: migration.version }));
-      }
-      if (sql === statements[1]) throw failure;
+    postgresMocks.poolUnsafe.mockResolvedValueOnce(appliedVersions(migrations.slice(0, -1)));
+    postgresMocks.transactionUnsafe.mockImplementation(async (sql: string) => {
+      if (sql === LOCK_SQL) return [{ acquired: true }];
+      if (sql === pendingStatements[0]) throw failure;
       return [];
     });
 
     await expect(getDatabase()).rejects.toBe(failure);
 
-    expect(postgresMocks.begin).not.toHaveBeenCalled();
-    expect(postgresMocks.poolUnsafe).toHaveBeenCalledOnce();
-    expect(postgresMocks.reservedUnsafe.mock.calls.map(([sql]) => sql)).toEqual([
-      "SELECT pg_try_advisory_lock(741824936501) AS acquired",
-      "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
-      "SELECT version FROM schema_migrations",
-      "BEGIN",
-      statements[0],
-      statements[1],
-      "ROLLBACK",
-      "SELECT pg_advisory_unlock(741824936501)",
-    ]);
-    expect(postgresMocks.release).toHaveBeenCalledOnce();
-  });
-
-  it("unlocks and releases the reserved session when migration initialization fails", async () => {
-    postgresMocks.poolUnsafe.mockResolvedValueOnce(appliedVersions(migrations.slice(0, -1)));
-    postgresMocks.reservedUnsafe.mockImplementation(async (sql: string) => {
-      if (sql.includes("pg_try_advisory_lock")) return [{ acquired: true }];
-      if (sql === "SELECT version FROM schema_migrations") throw new Error("temporary database failure");
-      return [];
-    });
-
-    await expect(getDatabase()).rejects.toThrow("temporary database failure");
-
-    expect(postgresMocks.reservedUnsafe).toHaveBeenCalledWith("SELECT pg_advisory_unlock(741824936501)", []);
-    expect(postgresMocks.release).toHaveBeenCalledOnce();
+    expect(postgresMocks.poolTransactionEvents).toEqual(["BEGIN", "ROLLBACK"]);
+    expect(transactionSql()).not.toContain(INSERT_SQL);
   });
 
   it("executes a guarded publication in one PostgreSQL transaction and skips writes when the fence fails", async () => {

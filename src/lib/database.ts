@@ -20,15 +20,17 @@ export interface DatabaseClient {
   execute(statement: string | InStatement): Promise<QueryResult>;
   batch(statements: InStatement[]): Promise<void>;
   guardedBatch(guard: InStatement, statements: InStatement[]): Promise<boolean>;
-  withMigrationLock?(work: (database: DatabaseClient) => Promise<void>): Promise<void>;
+  transaction?<T>(work: (transaction: Pick<DatabaseClient, "execute">) => Promise<T>): Promise<T>;
 }
 
 let clientPromise: Promise<DatabaseClient> | undefined;
 let localClient: ReturnType<typeof createClient> | undefined;
-const POSTGRES_MIGRATION_LOCK_ID = "741824936501";
+// Differs from the former session lock id, so a session lock leaked by an older version cannot block migrations.
+const POSTGRES_MIGRATION_LOCK_ID = "741824936502";
 const POSTGRES_MIGRATION_LOCK_TIMEOUT_MS = 20_000;
 const POSTGRES_MIGRATION_LOCK_RETRY_MS = 250;
 const POSTGRES_UNDEFINED_TABLE = "42P01";
+const CREATE_SCHEMA_MIGRATIONS_SQL = "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)";
 
 export function getDatabase(): Promise<DatabaseClient> {
   if (!clientPromise) {
@@ -114,44 +116,15 @@ function createPostgresClient(connectionString: string): DatabaseClient {
     prepare: false,
   });
 
-  const database = createPostgresQueryClient(client, async (work) => {
+  const runTransaction: PostgresTransactionRunner = async (work) => {
     const wrapped = await client.begin(async (transaction) => ({ result: await work(transaction) }));
     return wrapped.result;
-  });
-  return {
-    ...database,
-    async withMigrationLock(work) {
-      const reserved = await client.reserve();
-      const reservedDatabase = createPostgresQueryClient(
-        reserved,
-        (transactionWork) => runReservedPostgresTransaction(reserved, transactionWork),
-      );
-      try {
-        await acquirePostgresMigrationLock(reservedDatabase);
-        try {
-          await work(reservedDatabase);
-        } finally {
-          await reservedDatabase.execute(`SELECT pg_advisory_unlock(${POSTGRES_MIGRATION_LOCK_ID})`);
-        }
-      } finally {
-        reserved.release();
-      }
-    },
   };
-}
-
-// Never block inside PostgreSQL: behind a transaction pooler a session lock can outlive
-// its client, and a blocking wait would then hang every cold start until the function times out.
-async function acquirePostgresMigrationLock(database: DatabaseClient): Promise<void> {
-  const deadline = Date.now() + POSTGRES_MIGRATION_LOCK_TIMEOUT_MS;
-  for (;;) {
-    const result = await database.execute(`SELECT pg_try_advisory_lock(${POSTGRES_MIGRATION_LOCK_ID}) AS acquired`);
-    if (result.rows[0]?.acquired === true) return;
-    if (Date.now() >= deadline) {
-      throw new Error("De databasemigraties konden niet starten: het migratieslot bleef bezet.");
-    }
-    await new Promise((resolve) => setTimeout(resolve, POSTGRES_MIGRATION_LOCK_RETRY_MS));
-  }
+  return {
+    ...createPostgresQueryClient(client, runTransaction),
+    transaction: (work) => runTransaction((transaction) =>
+      work({ execute: (statement) => executePostgresStatement(transaction, statement) })),
+  };
 }
 
 type PostgresQueryExecutor = Pick<ReturnType<typeof postgres>, "unsafe">;
@@ -159,11 +132,7 @@ type PostgresTransactionRunner = <T>(work: (transaction: PostgresQueryExecutor) 
 
 function createPostgresQueryClient(client: PostgresQueryExecutor, runTransaction: PostgresTransactionRunner): DatabaseClient {
   return {
-    async execute(statement) {
-      const query = normaliseStatement(statement);
-      const rows = await client.unsafe(toPostgresParameters(query.sql), (query.args ?? []) as never[]);
-      return { rows: rows as unknown as DatabaseRow[] };
-    },
+    execute: (statement) => executePostgresStatement(client, statement),
     async batch(statements) {
       if (statements.length === 0) return;
       await runTransaction(async (transaction) => {
@@ -185,23 +154,10 @@ function createPostgresQueryClient(client: PostgresQueryExecutor, runTransaction
   };
 }
 
-async function runReservedPostgresTransaction<T>(
-  client: PostgresQueryExecutor,
-  work: (transaction: PostgresQueryExecutor) => Promise<T>,
-): Promise<T> {
-  await client.unsafe("BEGIN", []);
-  try {
-    const result = await work(client);
-    await client.unsafe("COMMIT", []);
-    return result;
-  } catch (error) {
-    try {
-      await client.unsafe("ROLLBACK", []);
-    } catch {
-      // Preserve the statement or commit error that caused the transaction to fail.
-    }
-    throw error;
-  }
+async function executePostgresStatement(client: PostgresQueryExecutor, statement: string | InStatement): Promise<QueryResult> {
+  const query = normaliseStatement(statement);
+  const rows = await client.unsafe(toPostgresParameters(query.sql), (query.args ?? []) as never[]);
+  return { rows: rows as unknown as DatabaseRow[] };
 }
 
 function normaliseStatement(statement: string | InStatement): InStatement {
@@ -222,55 +178,93 @@ async function localDatabaseUrl(): Promise<string> {
 }
 
 async function runMigrations(database: DatabaseClient, isPostgres: boolean): Promise<void> {
-  if (isPostgres) {
-    if (!await hasPendingPostgresMigrations(database)) return;
-    if (!database.withMigrationLock) throw new Error("De PostgreSQL-adapter ondersteunt geen migration lock.");
-    await database.withMigrationLock((lockedDatabase) => applyMigrations(lockedDatabase, "postgres"));
-    return;
-  }
-  await applyMigrations(database, "sqlite");
+  if (isPostgres) await applyPostgresMigrations(database);
+  else await applySqliteMigrations(database);
 }
 
-async function hasPendingPostgresMigrations(database: DatabaseClient): Promise<boolean> {
+async function applyPostgresMigrations(database: DatabaseClient): Promise<void> {
+  let knownVersions = await readAppliedPostgresVersions(database);
+  for (const migration of migrations) {
+    const deadline = Date.now() + POSTGRES_MIGRATION_LOCK_TIMEOUT_MS;
+    while (!knownVersions.has(migration.version)) {
+      if (await tryApplyPostgresMigration(database, migration)) {
+        knownVersions.add(migration.version);
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error("De databasemigraties konden niet starten: het migratieslot bleef bezet.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, POSTGRES_MIGRATION_LOCK_RETRY_MS));
+      knownVersions = await readAppliedPostgresVersions(database);
+    }
+  }
+}
+
+async function readAppliedPostgresVersions(database: DatabaseClient): Promise<Set<string>> {
   try {
     const applied = await database.execute("SELECT version FROM schema_migrations");
-    const knownVersions = new Set(applied.rows.map((row) => String(row.version)));
-    return migrations.some((migration) => !knownVersions.has(migration.version));
+    return new Set(applied.rows.map((row) => String(row.version)));
   } catch (error) {
-    if ((error as { code?: unknown } | null)?.code === POSTGRES_UNDEFINED_TABLE) return true;
+    if ((error as { code?: unknown } | null)?.code === POSTGRES_UNDEFINED_TABLE) return new Set();
     throw error;
   }
 }
 
-async function applyMigrations(database: DatabaseClient, dialect: "sqlite" | "postgres"): Promise<void> {
-  await database.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)");
+// The lock belongs to the migration's own transaction. A transaction pooler keeps that on one
+// connection and PostgreSQL releases the lock on commit or rollback, so it can never leak.
+// Returns false when another instance is migrating.
+async function tryApplyPostgresMigration(database: DatabaseClient, migration: (typeof migrations)[number]): Promise<boolean> {
+  if (!database.transaction) throw new Error("De PostgreSQL-adapter ondersteunt geen migratietransacties.");
+  try {
+    return await database.transaction(async (transaction) => {
+      const lock = await transaction.execute(`SELECT pg_try_advisory_xact_lock(${POSTGRES_MIGRATION_LOCK_ID}) AS acquired`);
+      if (lock.rows[0]?.acquired !== true) return false;
+      await transaction.execute(CREATE_SCHEMA_MIGRATIONS_SQL);
+      const applied = await transaction.execute({ sql: "SELECT version FROM schema_migrations WHERE version = ?", args: [migration.version] });
+      if (applied.rows.length > 0) return true;
+      await assertNoMigrationConflicts(transaction, migration);
+      for (const sql of migration.postgresStatements ?? migration.statements) await transaction.execute(sql);
+      await transaction.execute(registerMigration(migration.version));
+      return true;
+    });
+  } catch (error) {
+    await assertNoMigrationConflicts(database, migration);
+    throw error;
+  }
+}
+
+function registerMigration(version: string): InStatement {
+  return { sql: "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", args: [version, new Date().toISOString()] };
+}
+
+async function applySqliteMigrations(database: DatabaseClient): Promise<void> {
+  await database.execute(CREATE_SCHEMA_MIGRATIONS_SQL);
   const applied = await database.execute("SELECT version FROM schema_migrations");
   const knownVersions = new Set(applied.rows.map((row) => String(row.version)));
 
   for (const migration of migrations) {
     if (knownVersions.has(migration.version)) continue;
     await assertNoMigrationConflicts(database, migration);
-    const statements = dialect === "postgres" ? migration.postgresStatements ?? migration.statements : migration.statements;
     try {
-      if (dialect === "sqlite" && migration.sqliteForeignKeysDisabled) await database.execute("PRAGMA foreign_keys = OFF");
+      if (migration.sqliteForeignKeysDisabled) await database.execute("PRAGMA foreign_keys = OFF");
       await database.batch([
-        ...statements.map((sql) => ({ sql, args: [] })),
-        { sql: "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", args: [migration.version, new Date().toISOString()] },
+        ...migration.statements.map((sql) => ({ sql, args: [] })),
+        registerMigration(migration.version),
       ]);
     } catch (error) {
       await assertNoMigrationConflicts(database, migration);
       throw error;
     } finally {
-      if (dialect === "sqlite" && migration.sqliteForeignKeysDisabled) await database.execute("PRAGMA foreign_keys = ON");
+      if (migration.sqliteForeignKeysDisabled) await database.execute("PRAGMA foreign_keys = ON");
     }
-    if (dialect === "sqlite" && migration.sqliteForeignKeysDisabled) {
+    if (migration.sqliteForeignKeysDisabled) {
       const violations = await database.execute("PRAGMA foreign_key_check");
       if (violations.rows.length > 0) throw new Error(`Migratie ${migration.version} heeft ongeldige foreign keys achtergelaten: ${JSON.stringify(violations.rows)}.`);
     }
   }
 }
 
-async function assertNoMigrationConflicts(database: DatabaseClient, migration: (typeof migrations)[number]): Promise<void> {
+async function assertNoMigrationConflicts(database: Pick<DatabaseClient, "execute">, migration: (typeof migrations)[number]): Promise<void> {
   if (!migration.conflictCheck) return;
   const result = await database.execute(migration.conflictCheck.sql);
   if (result.rows.length === 0) return;

@@ -37,16 +37,22 @@ describe("shared runtime SQL portability", () => {
 function maskDialectGuardedSqliteMigrationPragmas(file: string, source: string): string {
   if (path.relative(process.cwd(), file) !== path.join("src", "lib", "database.ts")) return source;
 
-  const guardedStatements = [
-    /if \(dialect === "sqlite" && migration\.sqliteForeignKeysDisabled\) await database\.execute\("PRAGMA foreign_keys = OFF"\);/,
-    /if \(dialect === "sqlite" && migration\.sqliteForeignKeysDisabled\) await database\.execute\("PRAGMA foreign_keys = ON"\);/,
-    /if \(dialect === "sqlite" && migration\.sqliteForeignKeysDisabled\) \{\s*const violations = await database\.execute\("PRAGMA foreign_key_check"\);/,
-  ];
+  // Only the SQLite-only migration runner may use these statements.
+  const start = source.indexOf("async function applySqliteMigrations(");
+  const end = source.indexOf("\n}", start);
+  if (start < 0 || end < 0) return source;
 
-  return guardedStatements.reduce((masked, guardedStatement) => masked.replace(
+  const guardedStatements = [
+    /if \(migration\.sqliteForeignKeysDisabled\) await database\.execute\("PRAGMA foreign_keys = OFF"\);/,
+    /if \(migration\.sqliteForeignKeysDisabled\) await database\.execute\("PRAGMA foreign_keys = ON"\);/,
+    /if \(migration\.sqliteForeignKeysDisabled\) \{\s*const violations = await database\.execute\("PRAGMA foreign_key_check"\);/,
+  ];
+  const sqliteRunner = guardedStatements.reduce((masked, guardedStatement) => masked.replace(
     guardedStatement,
     (match) => match.replaceAll("PRAGMA", "SQLITE_GUARDED_MIGRATION_CHECK"),
-  ), source);
+  ), source.slice(start, end));
+
+  return source.slice(0, start) + sqliteRunner + source.slice(end);
 }
 
 async function productionTypeScriptFiles(directory: string): Promise<string[]> {
