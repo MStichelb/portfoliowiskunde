@@ -28,6 +28,14 @@ export interface ChangelogEntry {
 }
 
 export const changelog: ChangelogEntry[] = [{
+  id: "2026-12-13-pagina-bleef-laden",
+  date: "2026-12-13",
+  category: "fixed",
+  title: "Pagina's blijven minder snel hangen bij drukte",
+  description: "Wanneer veel mensen de site tegelijk openden, konden pagina's minutenlang blijven laden. De site start nu betrouwbaarder op wanneer veel mensen tegelijk komen oefenen.",
+  audiences: ["student", "teacher", "superadmin"],
+  notify: false,
+}, {
   id: "2026-10-08-actiemeldingen",
   date: "2026-10-08",
   category: "improved",
