@@ -88,7 +88,7 @@ Productie weigert bewust te starten zonder een `postgres://` of `postgresql://` 
 3. Kopieer de TLS-verbinding als `DATABASE_URL`; gebruik `sslmode=require` wanneer de provider dat voorschrijft.
 4. Maak vóór elke latere schemamigratie een providerbackup of herstelpunt.
 
-Bij de eerste databaseaanroep maakt de app `schema_migrations` aan en voert alle migraties `001_initial` tot en met de huidige `055_section_codes` uit. Migration 055 bewaart de user-facing onderdeelcode afzonderlijk als `section_code`, vult bestaande eenvoudige nummers zonder identiteitswijziging aan en houdt `sort_order` uitsluitend als afgeleide rangpositie. PostgreSQL-starts worden met een gereserveerde verbinding en een session-level advisory lock geserialiseerd; elke migratie plus versionregistratie draait transactioneel. Een lege database wordt dus automatisch geinitialiseerd wanneer de eerste pagina of login de database gebruikt.
+Bij de eerste databaseaanroep maakt de app `schema_migrations` aan en voert alle migraties `001_initial` tot en met de huidige `055_section_codes` uit. Migration 055 bewaart de user-facing onderdeelcode afzonderlijk als `section_code`, vult bestaande eenvoudige nummers zonder identiteitswijziging aan en houdt `sort_order` uitsluitend als afgeleide rangpositie. Een PostgreSQL-start controleert eerst zonder lock of er migraties openstaan. Alleen dan worden starts met een gereserveerde verbinding en een session-level advisory lock geserialiseerd, met een wachttijd van maximaal ongeveer 20 seconden; elke migratie plus versionregistratie draait transactioneel. Een lege database wordt dus automatisch geinitialiseerd wanneer de eerste pagina of login de database gebruikt.
 
 Toekomstige rollout:
 

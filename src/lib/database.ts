@@ -26,6 +26,9 @@ export interface DatabaseClient {
 let clientPromise: Promise<DatabaseClient> | undefined;
 let localClient: ReturnType<typeof createClient> | undefined;
 const POSTGRES_MIGRATION_LOCK_ID = "741824936501";
+const POSTGRES_MIGRATION_LOCK_TIMEOUT_MS = 20_000;
+const POSTGRES_MIGRATION_LOCK_RETRY_MS = 250;
+const POSTGRES_UNDEFINED_TABLE = "42P01";
 
 export function getDatabase(): Promise<DatabaseClient> {
   if (!clientPromise) {
@@ -124,7 +127,7 @@ function createPostgresClient(connectionString: string): DatabaseClient {
         (transactionWork) => runReservedPostgresTransaction(reserved, transactionWork),
       );
       try {
-        await reservedDatabase.execute(`SELECT pg_advisory_lock(${POSTGRES_MIGRATION_LOCK_ID})`);
+        await acquirePostgresMigrationLock(reservedDatabase);
         try {
           await work(reservedDatabase);
         } finally {
@@ -135,6 +138,20 @@ function createPostgresClient(connectionString: string): DatabaseClient {
       }
     },
   };
+}
+
+// Never block inside PostgreSQL: behind a transaction pooler a session lock can outlive
+// its client, and a blocking wait would then hang every cold start until the function times out.
+async function acquirePostgresMigrationLock(database: DatabaseClient): Promise<void> {
+  const deadline = Date.now() + POSTGRES_MIGRATION_LOCK_TIMEOUT_MS;
+  for (;;) {
+    const result = await database.execute(`SELECT pg_try_advisory_lock(${POSTGRES_MIGRATION_LOCK_ID}) AS acquired`);
+    if (result.rows[0]?.acquired === true) return;
+    if (Date.now() >= deadline) {
+      throw new Error("De databasemigraties konden niet starten: het migratieslot bleef bezet.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, POSTGRES_MIGRATION_LOCK_RETRY_MS));
+  }
 }
 
 type PostgresQueryExecutor = Pick<ReturnType<typeof postgres>, "unsafe">;
@@ -206,11 +223,23 @@ async function localDatabaseUrl(): Promise<string> {
 
 async function runMigrations(database: DatabaseClient, isPostgres: boolean): Promise<void> {
   if (isPostgres) {
+    if (!await hasPendingPostgresMigrations(database)) return;
     if (!database.withMigrationLock) throw new Error("De PostgreSQL-adapter ondersteunt geen migration lock.");
     await database.withMigrationLock((lockedDatabase) => applyMigrations(lockedDatabase, "postgres"));
     return;
   }
   await applyMigrations(database, "sqlite");
+}
+
+async function hasPendingPostgresMigrations(database: DatabaseClient): Promise<boolean> {
+  try {
+    const applied = await database.execute("SELECT version FROM schema_migrations");
+    const knownVersions = new Set(applied.rows.map((row) => String(row.version)));
+    return migrations.some((migration) => !knownVersions.has(migration.version));
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === POSTGRES_UNDEFINED_TABLE) return true;
+    throw error;
+  }
 }
 
 async function applyMigrations(database: DatabaseClient, dialect: "sqlite" | "postgres"): Promise<void> {
