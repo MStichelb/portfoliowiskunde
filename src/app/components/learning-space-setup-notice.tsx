@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import type { LearningSpaceSetup } from "@/lib/learning-space-setup";
 
 export function LearningSpaceSetupNotice({ setup, slug, canConfigure, title = "Maak de configuratie af" }: {

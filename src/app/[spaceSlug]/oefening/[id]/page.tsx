@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { ArrowLeft } from "lucide-react";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";

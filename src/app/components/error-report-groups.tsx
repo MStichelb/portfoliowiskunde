@@ -3,7 +3,7 @@
 import { MutationFeedbackForm } from "./mutation-feedback-form";
 
 import { Check, Pin, PinOff, RotateCcw, Search, Trash2, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { useMemo, useReducer } from "react";
 
 import { deleteErrorReportAction, deleteOldDoneErrorThreadsAction, errorReportStatusAction, errorReportThreadPinAction, errorReportThreadStatusAction, toggleReportedExerciseVisibilityAction } from "@/app/admin/actions";

@@ -1,5 +1,5 @@
 import { Settings, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { notFound } from "next/navigation";
 
 import { AdminSpaceHeader } from "@/app/components/admin-space-header";

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { MISSING_PROFILE_MESSAGE, MISSING_SOURCE_MESSAGE, type CreationResult } from "@/lib/learning-space-creation-wizard";
 import { LearningSpaceSetupNotice } from "./learning-space-setup-notice";
 

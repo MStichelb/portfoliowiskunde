@@ -4,7 +4,7 @@ import { useActionState, useState } from "react";
 import { useToast } from "./flash-toast";
 import { useMutationFeedback } from "./mutation-feedback-form";
 import { CircleHelp } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { saveLearningSpaceEditorPermissionsAction, type AdminActionState } from "@/app/admin/actions";
 import { COLLECTION_LABEL_MAX_LENGTH, DEFAULT_COLLECTION_LABEL_PLURAL, DEFAULT_COLLECTION_LABEL_SINGULAR, DEFAULT_EXERCISE_LABEL_PLURAL, DEFAULT_EXERCISE_LABEL_SHORT, DEFAULT_EXERCISE_LABEL_SINGULAR, DEFAULT_SECTION_LABEL_PLURAL, DEFAULT_SECTION_LABEL_SINGULAR, DEFAULT_THEME_LABEL_PLURAL, DEFAULT_THEME_LABEL_SINGULAR, EXERCISE_LABEL_SHORT_MAX_LENGTH, getLearningSpaceTerminology } from "@/lib/collection-terminology";

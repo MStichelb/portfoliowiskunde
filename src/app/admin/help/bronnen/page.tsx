@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ReactNode } from "react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { requireAdminUser } from "@/lib/auth";
 

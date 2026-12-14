@@ -1,5 +1,5 @@
 import { UserRound } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { redirect } from "next/navigation";
 
 import { PageBanner } from "@/app/components/page-banner";

@@ -2,7 +2,7 @@
 
 import { useToast } from "./flash-toast";
 import { History, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { useId, useRef, useState } from "react";
 import type { ChangelogEntry } from "@/data/changelog";
 import { ChangelogEntries } from "./changelog-entries";

@@ -1,6 +1,6 @@
 import { FlashToast } from "@/app/components/flash-toast";
 import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { UserManagementView, type UserListSearchParams } from "@/app/components/user-management-view";
 import { requireAdmin } from "@/lib/auth";

@@ -1,5 +1,5 @@
 import { ArrowLeft, BookOpen } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { requireAdmin } from "@/lib/auth";
 

@@ -1,6 +1,6 @@
 import { FlashToast } from "@/app/components/flash-toast";
 import { Archive, ArrowLeft, CheckCircle2, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { ArchiveVisibilityToggle } from "@/app/components/archive-visibility-toggle";
 import { ConfirmActionButton } from "@/app/components/confirm-action-button";

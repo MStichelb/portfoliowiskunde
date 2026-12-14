@@ -1,6 +1,6 @@
 import { MutationFeedbackForm } from "@/app/components/mutation-feedback-form";
 import { X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { dismissHandledReportNotificationsAction } from "@/app/student-error-report-actions";
 import type { StudentHandledReportNotification } from "@/lib/student-error-reports";
