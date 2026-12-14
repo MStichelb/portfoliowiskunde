@@ -1,6 +1,6 @@
 import { FlashToast } from "@/app/components/flash-toast";
 import { ArrowLeft, Copy, Eye, Link2, Pencil, RotateCcw, SlidersHorizontal, Trash2, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import type { ReactNode } from "react";
 
 import { ArchiveVisibilityToggle } from "@/app/components/archive-visibility-toggle";

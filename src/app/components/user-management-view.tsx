@@ -1,5 +1,5 @@
 import { Check, Crown, Eye, GraduationCap, KeyRound, Pencil, ShieldCheck, Star, Trash2, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import {
   resetAllStudentsAction,

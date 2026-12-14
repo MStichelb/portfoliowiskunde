@@ -1,5 +1,5 @@
 import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { DEFAULT_COLLECTION_LABEL_SINGULAR, formatTerminologyLabel } from "@/lib/collection-terminology";
 

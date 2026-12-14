@@ -1,5 +1,5 @@
 import { Link2, SlidersHorizontal } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import type { AvailableSourceProfile } from "@/lib/source-profiles";
 import { sourceProfileUsageLabel } from "@/lib/source-profile-usage";

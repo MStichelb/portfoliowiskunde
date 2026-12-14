@@ -3,7 +3,7 @@
 import { useMutationFeedback } from "./mutation-feedback-form";
 
 import { Archive, ArrowDown, ArrowUp, Crown, GripVertical, Pencil, UserRound } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { useState, type DragEvent } from "react";
 
 import type { AdminLearningSpaceCardData } from "@/lib/admin-learning-space-overview";

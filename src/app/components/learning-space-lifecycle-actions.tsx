@@ -1,5 +1,5 @@
 import { Archive, RotateCcw, Settings, Trash2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import type { ReactNode } from "react";
 
 import { archiveLearningSpaceAction, permanentlyDeleteLearningSpaceAction, restoreLearningSpaceAction } from "@/app/admin/actions";

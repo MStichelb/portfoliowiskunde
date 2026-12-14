@@ -2,7 +2,7 @@ import { getActiveSourceProfileForLearningSpace } from "@/lib/source-profiles";
 import { hasConfiguredActiveSource } from "@/lib/storage";
 import { setupSyncDisabledReason, type LearningSpaceSetup } from "@/lib/learning-space-setup";
 import { Bell, Info, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { LearningSpaceNav, type AdminSpaceSection } from "@/app/components/learning-space-nav";
 import { SyncSpaceForm } from "@/app/components/sync-space-form";

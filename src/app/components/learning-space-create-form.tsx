@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import type { Subject } from "@/lib/subjects";

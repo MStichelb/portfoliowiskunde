@@ -1,6 +1,6 @@
 import { FlashToast } from "@/app/components/flash-toast";
 import { Link2, Settings, SlidersHorizontal, Users } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { AdminLearningSpaceOverview } from "@/app/components/admin-learning-space-overview";
 import { LearningSpaceCreateModal } from "@/app/components/learning-space-create-modal";

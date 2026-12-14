@@ -1,7 +1,7 @@
 "use client";
 
 import { Crown, Eye, Folder, FolderCog, GraduationCap, Home, LogOut, MessageSquareText, Plus, Settings, Star } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { usePathname } from "next/navigation";
 
 import { homeHrefForUser } from "@/lib/navigation";

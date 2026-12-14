@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 import { ExternalLink, KeyRound, List, Settings, Tags } from "lucide-react";
 
 import { formatTerminologyLabel, learningSpaceTerminologyLabel } from "@/lib/collection-terminology";

@@ -1,6 +1,6 @@
 import { FlashToast } from "@/app/components/flash-toast";
 import { ArrowLeft, CheckCircle2, CircleAlert, CircleHelp, Cloud, KeyRound, School } from "lucide-react";
-import Link from "next/link";
+import Link from "@/app/components/app-link";
 
 import { setPublicEmergencyAccessAction } from "@/app/admin/instellingen/actions";
 import { EmergencyAccessControl } from "@/app/components/emergency-access-control";
